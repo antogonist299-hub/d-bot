@@ -6,9 +6,16 @@ const path = require('path');
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
-// На Windows беремо локальний файл, на Linux-сервері — системний yt-dlp
 const isWin = process.platform === 'win32';
 const ytDlpPath = isWin ? path.join(__dirname, 'yt-dlp.exe') : 'yt-dlp';
+
+// Захист від спецсимволів у ніку автора, щоб не ламалась HTML-розмітка Telegram
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 bot.start((ctx) => {
   ctx.reply('Кидай посилання на TikTok, Reels, YouTube Shorts або SoundCloud.');
@@ -30,6 +37,11 @@ bot.on('text', async (ctx) => {
     '--merge-output-format', 'mp4',
     '-o', filePath,
     '--no-playlist',
+    '--quiet',
+    '--no-warnings',
+    '--no-simulate',
+    '--print', '%(uploader)s',
+    '--print', '%(webpage_url)s',
     url
   ];
 
@@ -57,7 +69,20 @@ bot.on('text', async (ctx) => {
         return;
       }
 
-      await ctx.replyWithVideo({ source: filePath });
+      // Дістаємо автора та чисте посилання з виводу yt-dlp
+      const lines = stdout.trim().split('\n').map((line) => line.trim());
+      const author = lines[0] && lines[0] !== 'NA' ? lines[0] : null;
+      const originalUrl = lines[1] && lines[1] !== 'NA' ? lines[1] : url;
+
+      let caption = `🔗 <a href="${originalUrl}">Оригінал відео</a>`;
+      if (author) {
+        caption = `👤 <b>Автор:</b> ${escapeHtml(author)}\n` + caption;
+      }
+
+      await ctx.replyWithVideo(
+        { source: filePath },
+        { caption, parse_mode: 'HTML' }
+      );
       await ctx.telegram.deleteMessage(ctx.chat.id, statusMsg.message_id);
     } catch (sendError) {
       console.error('Помилка відправки:', sendError);
@@ -70,7 +95,6 @@ bot.on('text', async (ctx) => {
   });
 });
 
-// Заглушка-сервер для Render Web Service
 const PORT = process.env.PORT || 3000;
 http.createServer((req, res) => {
   res.writeHead(200);
